@@ -15,7 +15,11 @@ Method (fitted on the 12 public practice snapshots):
     is replaced by the neutral value 0.17.
   * Two models rank the games: a logistic model for breakout probability and
     a ridge model for log future-visit growth. Their percentile ranks are
-    averaged with weights 0.5 (logistic) : 1 (ridge).
+    averaged with weights 0.5 (logistic) : 1 (ridge); in an ultra-quiet
+    week (smooth-growth share < 0.055) a headroom term — log(30 days at the
+    robust level) minus log(visits still needed to reach 100k) — joins
+    with weight 0.5, because slow growth makes the distance to the
+    threshold decide more than the slope does.
   * Two hard filters: a game released >= 7 days ago whose residual is
     >= 0.30 is a one-day spike trap and is never picked; in a week whose
     smooth-growth share is < 0.20, games released <= 2 days ago are never
@@ -23,7 +27,9 @@ Method (fitted on the 12 public practice snapshots):
   * Week type, from the share of eligible games growing smoothly
     (slope > 0.08 and residual < 0.27) plus the platform's total-visit
     drift, sets the list length: share < 0.055 and drift < 0.010 -> empty
-    (a week where nothing breaks out); < 0.145 -> 3 picks; < 0.20 -> 6;
+    (a week where nothing breaks out); share < 0.055 otherwise -> 2 picks
+    (only 2-4 games break out in such a week, so a third pick usually
+    only dilutes the score); < 0.145 -> 3 picks; < 0.20 -> 6;
     >= 0.20 -> 10 picks.
 
 Python 3.13, standard library only, no network, fully deterministic.
@@ -159,6 +165,10 @@ def solve_snapshot(snapshot):
 
     if share < 0.055 and drift < 0.010:
         limit = 0
+    elif share < 0.055:
+        # Ultra-quiet week: only 2-4 games break out, so a third pick is
+        # usually wrong and only dilutes the score; keep the two best.
+        limit = 2
     elif share < 0.145:
         limit = 3
     elif share < 0.20:
@@ -187,9 +197,17 @@ def solve_snapshot(snapshot):
         pridge.append(sum(w * x for w, x in zip(W_RIDGE, xs)))
     perc_log = _percentile(plog, cand)
     perc_ridge = _percentile(pridge, cand)
-    total = W_LOGISTIC + W_RIDGE_W
-    combined = [(W_LOGISTIC * a + W_RIDGE_W * b) / total
-                for a, b in zip(perc_log, perc_ridge)]
+    # Headroom: log(30 days at the robust level) minus log(visits still
+    # needed to reach 100k). In an ultra-quiet week (share < 0.055) growth
+    # is slow, so how far a game still has to go decides more than its
+    # slope does; in faster weeks slope dominates and headroom is ignored.
+    hr = [math.log(30.0 * f["level"] + 1.0) - math.log(100000.0 - f["visits"])
+          for f in cand]
+    perc_hr = _percentile(hr, cand)
+    hr_w = 0.5 if share < 0.055 else 0.0
+    total = W_LOGISTIC + W_RIDGE_W + hr_w
+    combined = [(W_LOGISTIC * a + W_RIDGE_W * b + hr_w * c) / total
+                for a, b, c in zip(perc_log, perc_ridge, perc_hr)]
 
     order = sorted(range(len(cand)),
                    key=lambda j: (-combined[j], -cand[j]["level"], cand[j]["id"]))
