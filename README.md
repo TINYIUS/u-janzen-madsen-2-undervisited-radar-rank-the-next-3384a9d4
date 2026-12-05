@@ -1,32 +1,68 @@
-# Undervisited Radar — Rank the Next Roblox Breakout
+# Undervisited Radar v2 — Rank the Next Roblox Breakout
 
-[![make.fun · u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-[![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/TINYIUS/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-[![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/TINYIUS/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![make.fun](https://img.shields.io/badge/make.fun-Undervisited%20Radar-blue)](https://make.fun/competitions/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![Python 3.13](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
+[![stdlib only](https://img.shields.io/badge/deps-stdlib%20only-green)](https://docs.python.org/3/library/)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A Python 3.13 program (stdlib only) that reads one snapshot of Roblox game
-records from `/input/<id>.in` and writes a ranked shortlist of the games under
-25,000 visits most likely to pass 100,000 visits within 30 days to
-`/output/<id>.out`.
+A program that reads one snapshot of Roblox game records and ranks the
+under-25,000-visit games most likely to pass 100,000 visits within the next
+30 days. Entry for the
+[Undervisited Radar](https://make.fun/competitions/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+competition on make.fun ($500, winner-takes-all, blind rounds).
 
-How it forecasts (v2): per-game log-linear fits over the 14 daily visit counts
-(full-window slope, last-7-day slope, fit residual), robust recent level
-(last day's visits for launches with <= 2 nonzero days, median of the last
-3 otherwise), favorites ratio, session length and days since release, all
-capped at their sweet spots (favorites 0.10, session 22 min, slope
-0.25/day). A smoothness filter removes one-day-spike traps (no practice
-breakout has a log-fit residual above 0.257, while spiky non-breakouts sit
-at 0.26 and up). A logistic model and a ridge model on log final visits
-give breakout probabilities; the final order is a rank average weighted
-toward the ridge (0.5 : 1), which ranks established high-level growers
-more reliably. Growth persistence depends on the week (slope x platform
-drift, slope reliability by nonzero days). The week type is read off the
-snapshot itself — the share of smoothly growing games plus the platform
-drift — and sets the expected breakout count and hence the list length
-(quiet 2–3, normal 6, viral 10); a no-breakout week yields an empty list.
+## Usage
 
-Public examples (kit checker): ex1 scores 1.0000; 11 of the 12 practice
-snapshots pass at the 0.4 bar (only p06 misses at 0.2163 in-sample;
-leave-one-snapshot-out validation also gives 11/12, mean 0.71, vs v1's
-10/12 in-sample at mean 0.66). All three no-breakout weeks score 1.0000
-with an empty list. Deterministic, ~0.05 s per case.
+```sh
+python3 main.py            # reads /input/*.in, writes /output/*.out
+python3 main.py in.json out.json   # single snapshot
+```
+
+Reads `/input/<id>.in`, writes `/output/<id>.out` as
+`{"ranked": ["g123", ...]}` — at most 10 eligible game ids, likeliest
+breakout first (an empty list for a week where nothing breaks out).
+`INPUT_DIR` / `OUTPUT_DIR` environment variables override the directories.
+Python 3.13, standard library only, no network, fully deterministic
+(~50 ms per snapshot, far inside the 2 s cap).
+
+## How it works (v2)
+
+Per game, a log-linear fit of the 14 daily visit counts gives a full-window
+slope, a recent-7-day slope and a fit residual; the robust level is the
+median of the last 3 days (the last day's value for games released ≤ 2 days
+ago). Favorites ratio is capped at 0.10, average session at 22 minutes,
+slopes at 0.25/day. Short histories shrink their slopes by
+(nact−1)/(nact+1); with fewer than 4 active days the residual is replaced
+by the neutral value 0.17.
+
+Two models rank the games — a logistic model for breakout probability and
+a ridge model for log future-visit growth (both fitted on the 12 public
+practice snapshots, weights embedded in `main.py`) — and their percentile
+ranks are averaged with weights 0.5 (logistic) : 1 (ridge).
+
+Two hard filters:
+
+- a game released ≥ 7 days ago whose residual is ≥ 0.30 is a one-day spike
+  trap and is never picked;
+- in a week whose smooth-growth share is < 0.20, games released ≤ 2 days
+  ago are never picked.
+
+Week type, from the share of eligible games growing smoothly (slope > 0.08
+and residual < 0.27) plus the platform's total-visit drift, sets the list
+length: share < 0.055 and drift < 0.010 → empty list; < 0.145 → 3 picks;
+< 0.20 → 6 picks; ≥ 0.20 → 10 picks.
+
+## Practice results (kit checker, bar 0.4)
+
+| case | score | | case | score | | case | score |
+| ---- | ----- | | ---- | ----- | | ---- | ----- |
+| ex1  | 1.000 ✓ | | p05  | 0.637 ✓ | | p09  | 0.775 ✓ |
+| p01  | 0.296 ✗ | | p06  | 0.586 ✓ | | p10  | 1.000 ✓ |
+| p02  | 0.765 ✓ | | p07  | 0.523 ✓ | | p11  | 1.000 ✓ |
+| p03  | 0.765 ✓ | | p08  | 0.931 ✓ | | p12  | 1.000 ✓ |
+| p04  | 0.553 ✓ | |      |       | |      |       |
+
+11 of 12 practice snapshots pass (mean score 0.736); ex1 scores 1.000.
+The one miss, p01 (0.296), is a quiet week where the top two candidates
+are separated by 0.007 in combined rank — the true breakout sits 2nd.
+Two runs produce byte-identical outputs.
